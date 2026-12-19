@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<style>
+  :root{--text-normal:#2e3136;--text-muted:#6f747c;--text-faint:#9aa0a8;--background-primary:#fff;
+  --background-modifier-border:#e6e7ea;--background-modifier-hover:#f0f1f3;--interactive-accent:#4c7dff;
+  --text-on-accent:#fff;--text-error:#d9534f;--color-yellow:#c9971c;--font-interface:-apple-system,"PingFang SC",sans-serif;}
+  *{box-sizing:border-box}
+  body{margin:0;padding:8px;background:#fff}
+  .frame{width:322px}
+  .v2 .pb-cal-cell.has-deferred::before{right:8px;box-shadow:4px 0 0 var(--pb-pause)}
+  .v3 .pb-cal-cell.has-deferred::before{right:9px;box-shadow:5px 0 0 var(--pb-pause)}
+</style>
+<link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+<div class="frame"><div class="pb-root"><div class="pb-cal">
+  <div class="pb-cal-grid" id="a"></div>
+  <div class="pb-cal-grid v2" id="b" style="margin-top:6px"></div>
+  <div class="pb-cal-grid v3" id="c" style="margin-top:6px"></div>
+</div></div></div>
+<script>
+const cells=[["21","is-complete has-deferred"],["22","is-partial has-deferred"],["23","is-overdue has-deferred"],["24","is-today has-deferred"],["25","is-plain has-deferred"],["26","is-parked has-deferred"],["27","is-plain"]];
+for (const id of ["a","b","c"]) {
+  const g=document.getElementById(id);
+  for (const [n,x] of cells){
+    const b=document.createElement("button");
+    b.type="button"; b.className="pb-cal-cell has-plan "+x;
+    b.innerHTML='<span class="pb-cal-ring"><svg class="pb-cal-ring-svg" viewBox="0 0 32 32"><circle class="pb-cal-ring-track" cx="16" cy="16" r="13"></circle><circle class="pb-cal-ring-value" cx="16" cy="16" r="13" style="stroke-dasharray:81.68;stroke-dashoffset:32.67"></circle></svg><span class="pb-cal-num">'+n+'</span></span><span class="pb-cal-dot"></span>';
+    g.appendChild(b);
+  }
+}
+</script>
+</body></html>

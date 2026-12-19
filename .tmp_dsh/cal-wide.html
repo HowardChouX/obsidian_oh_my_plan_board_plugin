@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>calendar marker preview</title>
+<style>
+  :root {
+    --text-normal: #2e3136;
+    --text-muted: #6f747c;
+    --text-faint: #9aa0a8;
+    --background-primary: #ffffff;
+    --background-modifier-border: #e6e7ea;
+    --background-modifier-hover: #f0f1f3;
+    --interactive-accent: #4c7dff;
+    --text-on-accent: #ffffff;
+    --text-error: #d9534f;
+    --color-yellow: #c9971c;
+    --font-interface: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  }
+  body { margin: 0; padding: 10px; background: #fff; }
+  .frame { width: 460px; }
+</style>
+<link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+<div class="frame">
+  <div class="pb-root">
+    <div class="pb-cal">
+      <div class="pb-cal-grid" id="grid"></div>
+    </div>
+  </div>
+</div>
+<script>
+  const cells = [
+    ["21", "is-complete has-deferred"],
+    ["22", "is-partial has-deferred"],
+    ["23", "is-overdue has-deferred"],
+    ["24", "is-today has-deferred"],
+    ["25", "is-plain has-deferred"],
+    ["26", "is-parked has-deferred"],
+    ["27", "is-plain"],
+    ["21", "is-complete"],
+    ["22", "is-partial"],
+    ["23", "is-overdue"],
+    ["24", "is-today"],
+    ["25", "is-plain"],
+    ["26", "is-parked"],
+    ["27", "is-plain"],
+  ];
+  const grid = document.getElementById("grid");
+  for (const [num, extra] of cells) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "pb-cal-cell has-plan " + extra;
+    const ring = document.createElement("span");
+    ring.className = "pb-cal-ring";
+    ring.innerHTML =
+      '<svg class="pb-cal-ring-svg" viewBox="0 0 32 32">' +
+      '<circle class="pb-cal-ring-track" cx="16" cy="16" r="13"></circle>' +
+      '<circle class="pb-cal-ring-value" cx="16" cy="16" r="13" style="stroke-dasharray:81.68;stroke-dashoffset:32.67"></circle></svg>' +
+      '<span class="pb-cal-num">' + num + "</span>";
+    b.appendChild(ring);
+    const dot = document.createElement("span");
+    dot.className = "pb-cal-dot";
+    b.appendChild(dot);
+    grid.appendChild(b);
+  }
+</script>
+</body>
+</html>

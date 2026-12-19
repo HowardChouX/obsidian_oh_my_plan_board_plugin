@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+:root {
+  --text-normal: #23262b;
+  --background-primary: #ffffff;
+  --text-muted: #6a7078;
+  --text-faint: #9aa0a8;
+  --background-modifier-border: #e6e7ea;
+  --background-modifier-hover: #f2f3f5;
+  --interactive-accent: #4a7bd6;
+  --font-interface: -apple-system, "PingFang SC", system-ui, sans-serif;
+}
+body { margin: 0; background: #fff; }
+.frame { width: 320px; }
+</style>
+<link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+<div class="frame">
+  <div class="pb-root">
+    <div class="pb-dash">
+      <div class="pb-dash-rings">
+        <div class="pb-ring">
+          <div class="pb-ring-wrap">
+            <svg viewBox="0 0 56 56" class="pb-ring-svg">
+              <circle cx="28" cy="28" r="22" class="pb-ring-track"></circle>
+              <circle cx="28" cy="28" r="22" class="pb-ring-value" style="stroke-dasharray:138.23;stroke-dashoffset:134.08"></circle>
+            </svg>
+            <div class="pb-ring-center"><span class="pb-ring-pct">3%</span></div>
+          </div>
+          <div class="pb-ring-caption">总进度</div>
+          <div class="pb-ring-meta">3/99</div>
+        </div>
+        <div class="pb-ring">
+          <div class="pb-ring-wrap">
+            <svg viewBox="0 0 56 56" class="pb-ring-svg">
+              <circle cx="28" cy="28" r="22" class="pb-ring-track"></circle>
+              <circle cx="28" cy="28" r="22" class="pb-ring-value" style="stroke-dasharray:138.23;stroke-dashoffset:138.23"></circle>
+            </svg>
+            <div class="pb-ring-center"><span class="pb-ring-pct">0%</span></div>
+          </div>
+          <div class="pb-ring-caption">今日</div>
+          <div class="pb-ring-meta">0/4</div>
+        </div>
+        <div class="pb-ring pb-ring-deferred">
+          <div class="pb-ring-wrap">
+            <svg viewBox="0 0 56 56" class="pb-ring-svg">
+              <circle cx="28" cy="28" r="22" class="pb-ring-track"></circle>
+              <circle cx="28" cy="28" r="22" class="pb-ring-value" style="stroke-dasharray:138.23;stroke-dashoffset:138.23"></circle>
+            </svg>
+            <div class="pb-ring-center"><span class="pb-ring-pct">0</span></div>
+          </div>
+          <div class="pb-ring-caption">暂缓</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

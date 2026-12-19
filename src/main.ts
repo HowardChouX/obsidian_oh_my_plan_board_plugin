@@ -1,7 +1,14 @@
-import { Notice, Plugin, WorkspaceLeaf, normalizePath } from "obsidian";
+import type { FSWatcher } from "fs";
+import { Notice, Platform, Plugin, WorkspaceLeaf, normalizePath } from "obsidian";
 import { daysBetweenISO, emptyPlan } from "./model";
 import { NewPlanModal, type NewPlanOptions } from "./new-plan-modal";
-import { buildPlan, planPathFor } from "./plans";
+import {
+    PLAN_BOARD_DIR,
+    REFRESH_SIGNAL_NAME,
+    REFRESH_SIGNAL_PATH,
+    buildPlan,
+    planPathFor,
+} from "./plans";
 import {
     DEFAULT_SETTINGS,
     normaliseSettings,
@@ -19,12 +26,25 @@ export interface PlanBoardApi {
     path(): string;
 }
 
+/** Node fs is desktop-only; require it lazily so mobile bundles still load. */
+function desktopFs(): typeof import("fs") | null {
+    if (!Platform.isDesktopApp) return null;
+    try {
+        return require("fs") as typeof import("fs");
+    } catch {
+        return null;
+    }
+}
+
 export default class PlanBoardPlugin extends Plugin {
     settings: PlanBoardSettings = { ...DEFAULT_SETTINGS };
     store!: PlanStore;
     private readonly stores = new Map<string, PlanStore>();
+    private readonly pendingRefreshPaths = new Set<string>();
     private lastWriteAt = 0;
     private refreshTimer: number | null = null;
+    private pendingForceRefresh = false;
+    private signalWatcher: FSWatcher | null = null;
 
     readonly api: PlanBoardApi = {
         load: () => this.store.load(true),
@@ -90,13 +110,20 @@ export default class PlanBoardPlugin extends Plugin {
 
         const watch = (file: { path: string }): void => {
             const path = normalizePath(file.path);
-            if (path.startsWith(".plan-board/") && path.endsWith(".json")) {
+            if (path === REFRESH_SIGNAL_PATH) {
+                this.queueForcedRefresh();
+                return;
+            }
+            if (path === PLAN_BOARD_DIR) this.armSignalWatcher();
+            if (path.startsWith(`${PLAN_BOARD_DIR}/`) && path.endsWith(".json")) {
+                this.pendingRefreshPaths.add(path);
                 this.scheduleRefresh();
             }
         };
         this.registerEvent(this.app.vault.on("modify", watch));
         this.registerEvent(this.app.vault.on("create", watch));
         this.registerEvent(this.app.vault.on("delete", watch));
+        this.armSignalWatcher();
 
         // Other plugins and the developer console can reach the same store.
         (window as unknown as Record<string, unknown>).planBoard = this.api;
@@ -104,6 +131,8 @@ export default class PlanBoardPlugin extends Plugin {
 
     onunload(): void {
         if (this.refreshTimer !== null) window.clearTimeout(this.refreshTimer);
+        this.closeSignalWatcher();
+        this.pendingRefreshPaths.clear();
         delete (window as unknown as Record<string, unknown>).planBoard;
         this.app.workspace.detachLeavesOfType(VIEW_TYPE);
     }
@@ -172,6 +201,7 @@ export default class PlanBoardPlugin extends Plugin {
     }
 
     async refreshViews(force = true): Promise<void> {
+        this.armSignalWatcher();
         for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
             const view = leaf.view;
             if (view instanceof PlanBoardView) {
@@ -180,12 +210,87 @@ export default class PlanBoardPlugin extends Plugin {
         }
     }
 
+    /** The CLI signal asks for an unconditional reload, no signature check. */
+    private queueForcedRefresh(): void {
+        this.pendingForceRefresh = true;
+        this.scheduleRefresh();
+    }
+
+    /**
+     * Vault events are not guaranteed for dot-directories, so watch the real
+     * .plan-board folder for the CLI signal file as a desktop-only fallback.
+     */
+    private armSignalWatcher(): void {
+        const fs = desktopFs();
+        if (!fs) return;
+        const adapter = this.app.vault.adapter as unknown as {
+            getBasePath?: () => string;
+        };
+        const basePath = adapter.getBasePath?.();
+        if (!basePath) return;
+        const dir = `${basePath}/${PLAN_BOARD_DIR}`;
+        try {
+            if (!fs.existsSync(dir)) {
+                this.closeSignalWatcher();
+                return;
+            }
+            if (this.signalWatcher !== null) return;
+            const watcher = fs.watch(
+                dir,
+                { persistent: false },
+                (_event, filename) => {
+                    if (String(filename ?? "") !== REFRESH_SIGNAL_NAME) return;
+                    this.queueForcedRefresh();
+                },
+            );
+            watcher.on("error", () => {
+                watcher.close();
+                if (this.signalWatcher === watcher) this.signalWatcher = null;
+            });
+            this.signalWatcher = watcher;
+        } catch {
+            this.signalWatcher = null;
+        }
+    }
+
+    private closeSignalWatcher(): void {
+        if (this.signalWatcher === null) return;
+        this.signalWatcher.close();
+        this.signalWatcher = null;
+    }
+
     private scheduleRefresh(): void {
         if (this.refreshTimer !== null) window.clearTimeout(this.refreshTimer);
+        const elapsed = Date.now() - this.lastWriteAt;
+        const delay = elapsed < 800 ? 800 - elapsed + 20 : 180;
         this.refreshTimer = window.setTimeout(() => {
             this.refreshTimer = null;
-            if (Date.now() - this.lastWriteAt < 800) return;
-            void this.refreshViews(true);
-        }, 180);
+            if (Date.now() - this.lastWriteAt < 800) {
+                this.scheduleRefresh();
+                return;
+            }
+            void this.flushPendingRefresh();
+        }, delay);
+    }
+
+    /** Refresh only when a watched file no longer matches the loaded signature. */
+    private async flushPendingRefresh(): Promise<void> {
+        const paths = [...this.pendingRefreshPaths];
+        this.pendingRefreshPaths.clear();
+        const forced = this.pendingForceRefresh;
+        this.pendingForceRefresh = false;
+        if (forced) {
+            await this.refreshViews(true);
+            return;
+        }
+        if (paths.length === 0) return;
+        let external = false;
+        for (const path of paths) {
+            if (!(await this.storeFor(path).matchesLoadedSignature())) {
+                external = true;
+                break;
+            }
+        }
+        if (external) await this.refreshViews(true);
     }
 }

@@ -1,0 +1,18 @@
+<!doctype html><html><head><meta charset="utf-8">
+<style>
+  :root{--text-normal:#2e3136;--text-muted:#6f747c;--text-faint:#9aa0a8;--background-primary:#fff;--background-modifier-border:#e6e7ea;--background-modifier-hover:#f0f1f3;--interactive-accent:#4c7dff;--text-error:#d9534f;--color-yellow:#c9971c;--font-interface:sans-serif;}
+  *{box-sizing:border-box}
+</style>
+<link rel="stylesheet" href="../styles.css"></head>
+<body><div class="pb-root"><div class="pb-cal"><div class="pb-cal-grid">
+<button class="pb-cal-cell has-plan is-overdue has-deferred" type="button"><span class="pb-cal-ring"><svg class="pb-cal-ring-svg" viewBox="0 0 32 32"><circle class="pb-cal-ring-track" cx="16" cy="16" r="13"></circle><circle class="pb-cal-ring-value" cx="16" cy="16" r="13" style="stroke-dasharray:81.68;stroke-dashoffset:49"></circle></svg><span class="pb-cal-num">23</span></span><span class="pb-cal-dot"></span></button>
+</div></div></div>
+<pre id="out"></pre>
+<script>
+const el=document.querySelector('.pb-cal-cell');
+const cs=getComputedStyle(el,'::before');
+document.getElementById('out').textContent=JSON.stringify({
+  content:cs.content,position:cs.position,width:cs.width,height:cs.height,right:cs.right,bottom:cs.bottom,background:cs.backgroundColor,display:cs.display,opacity:cs.opacity,boxShadow:cs.boxShadow,
+  cellRect:el.getBoundingClientRect().toJSON()
+},null,2);
+</script></body></html>

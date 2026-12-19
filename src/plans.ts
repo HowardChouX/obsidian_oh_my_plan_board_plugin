@@ -7,8 +7,13 @@ import {
     type PlanDay,
 } from "./model";
 
-export const PLANS_DIR = ".plan-board/plans";
-export const LEGACY_PLAN_PATH = ".plan-board/plan.json";
+export const PLAN_BOARD_DIR = ".plan-board";
+export const PLANS_DIR = `${PLAN_BOARD_DIR}/plans`;
+export const LEGACY_PLAN_PATH = `${PLAN_BOARD_DIR}/plan.json`;
+
+/** Written by the CLI after a successful write; the plugin watches it and reloads. */
+export const REFRESH_SIGNAL_NAME = ".refresh";
+export const REFRESH_SIGNAL_PATH = `${PLAN_BOARD_DIR}/${REFRESH_SIGNAL_NAME}`;
 
 export interface PlanOption {
     path: string;

@@ -14,6 +14,8 @@
     --pb-accent-line: color-mix(in srgb, var(--pb-accent) 38%, transparent);
     --pb-accent-glow: color-mix(in srgb, var(--pb-accent) 22%, transparent);
     --pb-ok: #2f9e6a;
+    --pb-warn: var(--color-yellow, #c9971c);
+    --pb-pause: var(--text-faint);
     --pb-radius: 8px;
 
     padding: 0;
@@ -90,6 +92,7 @@
 
 .pb-dash-rings {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-evenly;
     gap: 10px;
 }
@@ -151,6 +154,14 @@
     font-size: 9.5px;
     color: var(--pb-faint);
     font-variant-numeric: tabular-nums;
+}
+
+.pb-ring-deferred .pb-ring-caption {
+    color: var(--pb-pause);
+}
+
+.pb-ring-deferred .pb-ring-pct {
+    color: var(--pb-ink);
 }
 
 .pb-dash-plans {
@@ -255,12 +266,27 @@
 
 .pb-day-head {
     display: flex;
-    align-items: center;
-    gap: 7px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
     margin: 0 -12px;
-    padding: 10px 12px;
+    padding: 9px 12px 10px;
     cursor: pointer;
     transition: color 0.16s ease;
+}
+
+.pb-day-head-main {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+}
+
+.pb-day-head-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
 }
 
 .pb-day-head:hover .pb-day-title {
@@ -304,7 +330,8 @@
 .pb-day-actions {
     flex: none;
     display: flex;
-    gap: 2px;
+    align-items: center;
+    gap: 4px;
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.15s ease;
@@ -316,32 +343,100 @@
     pointer-events: auto;
 }
 
-.pb-day-action {
-    padding: 0 3px;
-    font-size: 0.66em;
-    font-family: inherit;
-    line-height: 1.4;
-    color: var(--pb-muted);
+/* Rename / delete row actions: icon buttons, neutral until hovered. */
+.pb-day-action,
+.pb-item-action {
+    display: grid;
+    place-items: center;
+    padding: 0;
+    color: var(--pb-faint);
     background: transparent;
     border: 0;
-    border-radius: 3px;
+    border-radius: 5px;
+    box-shadow: none;
     cursor: pointer;
     transition:
         color 0.14s ease,
-        background-color 0.14s ease;
+        background-color 0.14s ease,
+        transform 0.12s ease;
 }
 
-.pb-day-action:hover {
-    color: var(--pb-accent);
+.pb-day-action {
+    width: 22px;
+    height: 22px;
+    margin: -3px 0;
+}
+
+.pb-item-action {
+    width: 20px;
+    height: 20px;
+    margin: -2px 0;
+}
+
+.pb-day-action svg,
+.pb-item-action svg {
+    width: 13px;
+    height: 13px;
+    stroke-width: 1.8;
+}
+
+.pb-item-action svg {
+    width: 12px;
+    height: 12px;
+}
+
+.pb-day-action:hover,
+.pb-item-action:hover {
+    color: var(--pb-ink);
+    background: var(--pb-tint);
+}
+
+.pb-day-action:active,
+.pb-item-action:active {
+    transform: translateY(1px);
+}
+
+.pb-action-delete:hover {
+    color: var(--text-error);
+    background: color-mix(in srgb, var(--text-error) 10%, transparent);
 }
 
 .pb-day-action.is-confirming {
-    color: var(--text-error);
+    color: var(--pb-on-accent);
+    background: var(--text-error);
 }
 
-.pb-day-action:focus-visible {
+.pb-day-action.is-confirming:hover {
+    color: var(--pb-on-accent);
+    background: var(--text-error);
+}
+
+.pb-day-action.is-confirming svg {
+    animation: pb-confirm-pop 0.24s ease;
+}
+
+@keyframes pb-confirm-pop {
+    from {
+        transform: scale(0.78);
+    }
+    to {
+        transform: scale(1);
+    }
+}
+
+.pb-day-action:focus-visible,
+.pb-item-action:focus-visible {
     outline: 1.5px solid var(--pb-accent);
     outline-offset: 1px;
+}
+
+/* Touch devices have no hover: keep the row actions visible. */
+@media (hover: none) {
+    .pb-day-actions,
+    .pb-item-actions {
+        opacity: 1;
+        pointer-events: auto;
+    }
 }
 
 .pb-day-count {
@@ -351,9 +446,32 @@
     font-variant-numeric: tabular-nums;
 }
 
-.pb-day-bar {
+.pb-day-deferred {
     flex: none;
-    width: 38px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.64em;
+    color: var(--pb-pause);
+    font-variant-numeric: tabular-nums;
+}
+
+.pb-day-deferred::before {
+    content: "";
+    width: 1.5px;
+    height: 6px;
+    border-radius: 1px;
+    background: currentColor;
+    box-shadow: 3px 0 0 currentColor;
+}
+
+.pb-day-deferred.is-hidden {
+    display: none;
+}
+
+.pb-day-bar {
+    flex: 1;
+    min-width: 36px;
     height: 3px;
     border-radius: 999px;
     background: var(--pb-line);
@@ -417,6 +535,19 @@
 .pb-group-count {
     order: 3;
     font-variant-numeric: tabular-nums;
+}
+
+.pb-group-deferred .pb-group-label {
+    color: var(--pb-pause);
+}
+
+.pb-group-deferred .pb-group-label::before {
+    content: "";
+    width: 1.5px;
+    height: 5px;
+    border-radius: 1px;
+    background: currentColor;
+    box-shadow: 3px 0 0 currentColor;
 }
 
 /* ------------------------------------------------------------------- items */
@@ -518,10 +649,63 @@
     text-decoration-color: var(--pb-faint);
 }
 
+.pb-item.is-deferred {
+    cursor: default;
+}
+
+.pb-item.is-deferred:active {
+    transform: none;
+}
+
+.pb-item.is-deferred .pb-box {
+    position: relative;
+    background: transparent;
+    border-style: dashed;
+    border-color: var(--pb-faint);
+}
+
+.pb-item.is-deferred .pb-box::before,
+.pb-item.is-deferred .pb-box::after {
+    content: "";
+    display: block;
+    position: absolute;
+    top: 3.5px;
+    width: 1.5px;
+    height: 7px;
+    border-radius: 1px;
+    background: var(--pb-pause);
+}
+
+.pb-item.is-deferred .pb-box::before {
+    left: 4px;
+}
+
+.pb-item.is-deferred .pb-box::after {
+    left: 7.5px;
+}
+
+.pb-item.is-deferred .pb-tick {
+    display: none;
+}
+
+.pb-item.is-deferred .pb-item-text {
+    color: var(--pb-faint);
+    text-decoration: none;
+}
+
+.pb-item.is-deferred:hover .pb-item-text {
+    color: var(--pb-muted);
+}
+
+.pb-item.is-deferred:hover .pb-box {
+    border-color: var(--pb-faint);
+}
+
 .pb-item-actions {
     flex: none;
     display: flex;
-    gap: 2px;
+    align-items: center;
+    gap: 3px;
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.15s ease;
@@ -531,31 +715,6 @@
 .pb-item:focus-within .pb-item-actions {
     opacity: 1;
     pointer-events: auto;
-}
-
-.pb-item-action {
-    padding: 0 3px;
-    font-size: 0.68em;
-    font-family: inherit;
-    line-height: 1.4;
-    color: var(--pb-muted);
-    background: transparent;
-    border: 0;
-    border-radius: 3px;
-    cursor: pointer;
-    transition:
-        color 0.14s ease,
-        background-color 0.14s ease;
-}
-
-.pb-item-action:hover {
-    color: var(--pb-accent);
-    background: transparent;
-}
-
-.pb-item-action:focus-visible {
-    outline: 1.5px solid var(--pb-accent);
-    outline-offset: 1px;
 }
 
 /* --------------------------------------------------------------------- add */
@@ -846,6 +1005,38 @@
     opacity: 0.8;
 }
 
+.pb-root .pb-cal-cell.is-partial::after {
+    content: "";
+    position: absolute;
+    top: 6px;
+    right: 5px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--pb-warn);
+    opacity: 0.9;
+}
+
+/* Parked tasks: two quiet bars at the bottom-right, sharing the status marker's
+   column above (both start on the same 4px inset from the corner, so the pair's
+   right bar sits flush under the marker instead of hanging further right). */
+.pb-root .pb-cal-cell.has-deferred::before {
+    content: "";
+    position: absolute;
+    right: 8px;
+    bottom: 4px;
+    width: 2px;
+    height: 6px;
+    border-radius: 1px;
+    background: var(--pb-pause);
+    box-shadow: 4px 0 0 var(--pb-pause);
+    opacity: 0.85;
+}
+
+.pb-root .pb-cal-cell.is-parked.has-deferred::before {
+    opacity: 1;
+}
+
 .pb-root .pb-cal-cell.is-selected.is-today.is-complete::after {
     border-color: var(--pb-on-accent);
 }
@@ -928,6 +1119,19 @@
 
 .pb-root .pb-cal-cell.is-overdue .pb-cal-ring-value {
     stroke: var(--text-error);
+}
+
+.pb-root .pb-cal-cell.is-partial .pb-cal-ring-value {
+    stroke: var(--pb-warn);
+}
+
+.pb-root .pb-cal-cell.is-parked .pb-cal-ring-value {
+    stroke: var(--pb-pause);
+    opacity: 0.65;
+}
+
+.pb-root .pb-cal-cell.is-parked:not(.is-selected) {
+    background: color-mix(in srgb, var(--pb-faint) 7%, transparent);
 }
 
 .pb-cal-detail {

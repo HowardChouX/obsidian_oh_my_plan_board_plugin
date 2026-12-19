@@ -6,6 +6,9 @@ export interface PlanItem {
     kind: ItemKind;
     done: boolean;
     doneAt?: string;
+    /** Parked for today: excluded from the day's counts, still part of the plan. */
+    deferred?: boolean;
+    deferredAt?: string;
 }
 
 export interface PlanDay {
@@ -31,6 +34,9 @@ export interface DayProgress {
     total: number;
     requiredDone: number;
     requiredTotal: number;
+    optionalDone: number;
+    optionalTotal: number;
+    deferred: number;
 }
 
 export interface PlanProgress extends DayProgress {
@@ -88,39 +94,73 @@ export function emptyPlan(title = "未命名计划"): Plan {
     };
 }
 
+/** Counts only active (non-deferred) items; deferred items are reported separately. */
 export function dayProgress(day: PlanDay): DayProgress {
     let done = 0;
     let requiredDone = 0;
     let requiredTotal = 0;
+    let optionalDone = 0;
+    let optionalTotal = 0;
+    let deferred = 0;
     for (const item of day.items) {
+        if (item.deferred) {
+            deferred += 1;
+            continue;
+        }
         if (item.done) done += 1;
         if (item.kind === "required") {
             requiredTotal += 1;
             if (item.done) requiredDone += 1;
+        } else {
+            optionalTotal += 1;
+            if (item.done) optionalDone += 1;
         }
     }
-    return { done, total: day.items.length, requiredDone, requiredTotal };
+    return {
+        done,
+        total: requiredTotal + optionalTotal,
+        requiredDone,
+        requiredTotal,
+        optionalDone,
+        optionalTotal,
+        deferred,
+    };
 }
 
+/** Totals include deferred items, so deferring does not shrink the overall plan. */
 export function planProgress(plan: Plan): PlanProgress {
     let done = 0;
     let total = 0;
     let requiredDone = 0;
     let requiredTotal = 0;
+    let optionalDone = 0;
+    let optionalTotal = 0;
+    let deferred = 0;
     let daysDone = 0;
     for (const day of plan.days) {
-        const p = dayProgress(day);
-        done += p.done;
-        total += p.total;
-        requiredDone += p.requiredDone;
-        requiredTotal += p.requiredTotal;
-        if (p.total > 0 && p.done === p.total) daysDone += 1;
+        for (const item of day.items) {
+            total += 1;
+            if (item.deferred) deferred += 1;
+            if (item.done) done += 1;
+            if (item.kind === "required") {
+                requiredTotal += 1;
+                if (item.done) requiredDone += 1;
+            } else {
+                optionalTotal += 1;
+                if (item.done) optionalDone += 1;
+            }
+        }
+        const active = dayProgress(day);
+        if (active.total > 0 && active.done === active.total) daysDone += 1;
     }
     return {
         done,
         total,
         requiredDone,
         requiredTotal,
+        optionalDone,
+        optionalTotal,
+        deferred,
         daysDone,
         daysTotal: plan.days.length,
     };
@@ -143,12 +183,17 @@ function normaliseItem(raw: unknown, index: number, fallbackId: string): PlanIte
     const rec = isRecord(raw) ? raw : {};
     const text = typeof rec.text === "string" ? rec.text : String(rec.text ?? "").trim();
     const kind: ItemKind = rec.kind === "optional" ? "optional" : "required";
+    const deferred = rec.deferred === true || rec.kind === "deferred";
     return {
         id: typeof rec.id === "string" && rec.id.trim() ? rec.id.trim() : `${fallbackId}-${index + 1}`,
         text,
         kind,
         done: rec.done === true,
         ...(typeof rec.doneAt === "string" ? { doneAt: rec.doneAt } : {}),
+        ...(deferred ? { deferred: true } : {}),
+        ...(deferred && typeof rec.deferredAt === "string"
+            ? { deferredAt: rec.deferredAt }
+            : {}),
     };
 }
 

@@ -1,8 +1,8 @@
-import { ItemView, Notice, WorkspaceLeaf } from "obsidian";
+import { ItemView, Notice, WorkspaceLeaf, setIcon } from "obsidian";
 import type PlanBoardPlugin from "./main";
 import { NewPlanModal } from "./new-plan-modal";
 import { listPlanOptions, type PlanOption } from "./plans";
-import { DEFAULT_PLAN_PATH } from "./store";
+import { DEFAULT_PLAN_PATH, ExternalModificationError } from "./store";
 import {
     dayProgress,
     makeId,
@@ -39,11 +39,102 @@ interface GroupElements {
     count: HTMLElement;
 }
 
+type GroupKey = ItemKind | "deferred";
+
 interface DayElements {
     section: HTMLElement;
     count: HTMLElement;
+    deferred: HTMLElement;
     bar: HTMLElement;
-    groups: Map<ItemKind, GroupElements>;
+    groups: Map<GroupKey, GroupElements>;
+}
+
+type CalendarOutcome =
+    | "empty"
+    | "parked"
+    | "complete"
+    | "overdue"
+    | "partial"
+    | "pending"
+    | "future";
+
+interface DateTally {
+    requiredDone: number;
+    requiredTotal: number;
+    optionalDone: number;
+    optionalTotal: number;
+    deferred: number;
+    activeDone: number;
+    activeTotal: number;
+}
+
+function tallyRefs(refs: DayRef[]): DateTally {
+    const tally: DateTally = {
+        requiredDone: 0,
+        requiredTotal: 0,
+        optionalDone: 0,
+        optionalTotal: 0,
+        deferred: 0,
+        activeDone: 0,
+        activeTotal: 0,
+    };
+    for (const ref of refs) {
+        const progress = dayProgress(ref.day);
+        tally.requiredDone += progress.requiredDone;
+        tally.requiredTotal += progress.requiredTotal;
+        tally.optionalDone += progress.optionalDone;
+        tally.optionalTotal += progress.optionalTotal;
+        tally.deferred += progress.deferred;
+    }
+    tally.activeDone = tally.requiredDone + tally.optionalDone;
+    tally.activeTotal = tally.requiredTotal + tally.optionalTotal;
+    return tally;
+}
+
+/**
+ * Past dates report which level failed:
+ * red = required unfinished, yellow = required clear but optional unfinished.
+ * Today stays pending until everything active is done; all-deferred days are parked.
+ */
+function calendarOutcome(
+    tally: DateTally,
+    date: string,
+    today: string,
+): CalendarOutcome {
+    if (tally.activeTotal === 0) {
+        return tally.deferred > 0 ? "parked" : "empty";
+    }
+    if (tally.activeDone === tally.activeTotal) return "complete";
+    if (date < today) {
+        if (tally.requiredTotal > 0 && tally.requiredDone < tally.requiredTotal) {
+            return "overdue";
+        }
+        if (tally.optionalTotal > 0 && tally.optionalDone < tally.optionalTotal) {
+            return "partial";
+        }
+        return "complete";
+    }
+    if (date === today) return "pending";
+    return "future";
+}
+
+function outcomeLabel(outcome: CalendarOutcome): string {
+    switch (outcome) {
+        case "complete":
+            return "全部完成";
+        case "overdue":
+            return "必做未结清";
+        case "partial":
+            return "必做已清，选做未完成";
+        case "parked":
+            return "全部暂缓";
+        case "pending":
+            return "今天进行中";
+        case "future":
+            return "未开始";
+        default:
+            return "无任务";
+    }
 }
 
 function dayKey(path: string, dayId: string): string {
@@ -66,6 +157,21 @@ function createTick(): SVGElement {
     return svg;
 }
 
+/** Icon-only row action; the label doubles as the Obsidian tooltip. */
+function createActionButton(
+    parent: HTMLElement,
+    icon: string,
+    label: string,
+    cls: string,
+): HTMLButtonElement {
+    const button = parent.createEl("button", {
+        cls,
+        attr: { type: "button", "aria-label": label },
+    });
+    setIcon(button, icon);
+    return button;
+}
+
 export class PlanBoardView extends ItemView {
     private readonly plugin: PlanBoardPlugin;
     private plans: LoadedPlan[] = [];
@@ -82,7 +188,7 @@ export class PlanBoardView extends ItemView {
     private readonly dayByDate = new Map<string, DayRef[]>();
     private readonly calCells = new Map<
         string,
-        { el: HTMLElement; ring: SVGCircleElement }
+        { el: HTMLElement; ring: SVGCircleElement; parked: boolean }
     >();
     private overallRing: SVGCircleElement | null = null;
     private overallPctEl: HTMLElement | null = null;
@@ -90,6 +196,8 @@ export class PlanBoardView extends ItemView {
     private todayRing: SVGCircleElement | null = null;
     private todayPctEl: HTMLElement | null = null;
     private todayMetaEl: HTMLElement | null = null;
+    private deferredCountEl: HTMLElement | null = null;
+    private deferredWrap: HTMLElement | null = null;
     private readonly planRows = new Map<
         string,
         { row: HTMLElement; bar: HTMLElement; pct: HTMLElement; count: HTMLElement }
@@ -97,6 +205,7 @@ export class PlanBoardView extends ItemView {
     private saveChain: Promise<void> = Promise.resolve();
     private pendingFocus: { path: string; dayId: string; kind: ItemKind } | null = null;
     private reloadToken = 0;
+    private midnightTimer: number | null = null;
 
     constructor(leaf: WorkspaceLeaf, plugin: PlanBoardPlugin) {
         super(leaf);
@@ -130,6 +239,35 @@ export class PlanBoardView extends ItemView {
     async onOpen(): Promise<void> {
         this.contentEl.addClass("pb-root");
         await this.reload(true);
+        this.scheduleMidnightRefresh();
+    }
+
+    async onClose(): Promise<void> {
+        if (this.midnightTimer !== null) {
+            window.clearTimeout(this.midnightTimer);
+            this.midnightTimer = null;
+        }
+    }
+
+    private scheduleMidnightRefresh(): void {
+        if (this.midnightTimer !== null) {
+            window.clearTimeout(this.midnightTimer);
+        }
+        const now = new Date();
+        const next = new Date(
+            now.getFullYear(),
+            now.getMonth(),
+            now.getDate() + 1,
+            0,
+            0,
+            2,
+        );
+        const delay = Math.max(1000, next.getTime() - now.getTime());
+        this.midnightTimer = window.setTimeout(() => {
+            this.midnightTimer = null;
+            this.render();
+            this.scheduleMidnightRefresh();
+        }, delay);
     }
 
     async reload(force = false): Promise<void> {
@@ -187,6 +325,8 @@ export class PlanBoardView extends ItemView {
         this.todayRing = null;
         this.todayPctEl = null;
         this.todayMetaEl = null;
+        this.deferredCountEl = null;
+        this.deferredWrap = null;
 
         if (this.loadError) {
             this.renderError(root, this.loadError);
@@ -303,6 +443,11 @@ export class PlanBoardView extends ItemView {
         this.todayRing = today.ring;
         this.todayPctEl = today.pct;
         this.todayMetaEl = today.meta;
+        // Deferred is a count, not a ratio: no meta line and no ring fill.
+        const deferred = this.createRing(rings, "暂缓", false);
+        this.deferredCountEl = deferred.pct;
+        this.deferredWrap = deferred.wrap;
+        deferred.wrap.addClass("pb-ring-deferred");
 
         const list = dash.createDiv({ cls: "pb-dash-plans" });
         for (const entry of this.visiblePlans) {
@@ -319,10 +464,12 @@ export class PlanBoardView extends ItemView {
     private createRing(
         container: HTMLElement,
         caption: string,
+        showMeta = true,
     ): {
         ring: SVGCircleElement;
         pct: HTMLElement;
-        meta: HTMLElement;
+        meta: HTMLElement | null;
+        wrap: HTMLElement;
     } {
         const ns = "http://www.w3.org/2000/svg";
         const radius = 22;
@@ -348,10 +495,15 @@ export class PlanBoardView extends ItemView {
         svg.appendChild(value);
         ringWrap.appendChild(svg);
         const center = ringWrap.createDiv({ cls: "pb-ring-center" });
-        const pct = center.createSpan({ cls: "pb-ring-pct", text: "0%" });
+        const pct = center.createSpan({
+            cls: "pb-ring-pct",
+            text: showMeta ? "0%" : "0",
+        });
         wrap.createDiv({ cls: "pb-ring-caption", text: caption });
-        const meta = wrap.createDiv({ cls: "pb-ring-meta", text: "0/0" });
-        return { ring: value, pct, meta };
+        const meta = showMeta
+            ? wrap.createDiv({ cls: "pb-ring-meta", text: "0/0" })
+            : null;
+        return { ring: value, pct, meta, wrap };
     }
 
     // -------------------------------------------------------------- calendar
@@ -437,34 +589,32 @@ export class PlanBoardView extends ItemView {
                         text: String(cell.day),
                     });
                 } else {
-                    const total = refs.reduce(
-                        (sum, ref) => sum + ref.day.items.length,
-                        0,
-                    );
-                    const done = refs.reduce(
-                        (sum, ref) =>
-                            sum + ref.day.items.filter((item) => item.done).length,
-                        0,
-                    );
-                    const complete = total > 0 && done === total;
-                    const overdue =
-                        total > 0 && done < total && cell.date < today;
+                    const tally = tallyRefs(refs);
+                    const outcome = calendarOutcome(tally, cell.date, today);
+                    const parked = outcome === "parked";
+                    const complete = outcome === "complete";
+                    const overdue = outcome === "overdue";
+                    const partial = outcome === "partial";
                     const showRing =
-                        done > 0 || complete || overdue || cell.date === today;
+                        parked ||
+                        (tally.activeTotal > 0 &&
+                            (tally.activeDone > 0 ||
+                                complete ||
+                                overdue ||
+                                partial ||
+                                cell.date === today));
                     if (complete) button.addClass("is-complete");
                     if (overdue) button.addClass("is-overdue");
+                    if (partial) button.addClass("is-partial");
+                    if (parked) button.addClass("is-parked");
+                    if (tally.deferred > 0) button.addClass("has-deferred");
                     if (!showRing) button.addClass("is-plain");
                     button.setAttribute(
                         "title",
-                        refs
-                            .map(
-                                (ref) =>
-                                    `${ref.plan.title}: ${ref.day.title ?? ref.day.label}`,
-                            )
-                            .join("；"),
+                        this.calendarTitle(refs, outcome),
                     );
                     const ringWrap = button.createSpan({ cls: "pb-cal-ring" });
-                    const ring = this.createCellRing();
+                    const ring = this.createCellRing(parked);
                     ringWrap.appendChild(ring.svg);
                     ringWrap.createSpan({
                         cls: "pb-cal-num",
@@ -474,6 +624,7 @@ export class PlanBoardView extends ItemView {
                     this.calCells.set(cell.date, {
                         el: button,
                         ring: ring.ring,
+                        parked,
                     });
                 }
                 if (cellIndex >= 5) button.addClass("is-weekend");
@@ -509,14 +660,24 @@ export class PlanBoardView extends ItemView {
                 const progress = dayProgress(ref.day);
                 head.createSpan({
                     cls: "pb-plan-section-count",
-                    text: `${progress.done}/${progress.total}`,
+                    text: `必 ${progress.requiredDone}/${progress.requiredTotal} · 选 ${progress.optionalDone}/${progress.optionalTotal}`,
                 });
             }
             this.renderDay(detail, ref);
         }
     }
 
-    private createCellRing(): {
+    private calendarTitle(refs: DayRef[], outcome: CalendarOutcome): string {
+        const details = refs.map((ref) => {
+            const progress = dayProgress(ref.day);
+            const deferred =
+                progress.deferred > 0 ? `，暂缓 ${progress.deferred}` : "";
+            return `${ref.plan.title}: 必 ${progress.requiredDone}/${progress.requiredTotal} · 选 ${progress.optionalDone}/${progress.optionalTotal}${deferred}`;
+        });
+        return [outcomeLabel(outcome), ...details].join("\n");
+    }
+
+    private createCellRing(parked = false): {
         svg: SVGSVGElement;
         ring: SVGCircleElement;
     } {
@@ -536,8 +697,13 @@ export class PlanBoardView extends ItemView {
         ring.setAttribute("cy", "16");
         ring.setAttribute("r", String(radius));
         ring.setAttribute("class", "pb-cal-ring-value");
-        ring.style.strokeDasharray = String(circumference);
-        ring.style.strokeDashoffset = String(circumference);
+        if (parked) {
+            ring.style.strokeDasharray = "3 4";
+            ring.style.strokeDashoffset = "0";
+        } else {
+            ring.style.strokeDasharray = String(circumference);
+            ring.style.strokeDashoffset = String(circumference);
+        }
         svg.appendChild(track);
         svg.appendChild(ring);
         return { svg, ring };
@@ -636,17 +802,20 @@ export class PlanBoardView extends ItemView {
         });
         head.addEventListener("click", () => this.toggleCollapse(key));
         head.addEventListener("keydown", (event) => {
+            const target = event.target as HTMLElement | null;
+            if (target?.closest(".pb-day-actions")) return;
             if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
                 this.toggleCollapse(key);
             }
         });
 
-        head.createSpan({ cls: "pb-day-label", text: ref.day.label });
+        const main = head.createDiv({ cls: "pb-day-head-main" });
+        main.createSpan({ cls: "pb-day-label", text: ref.day.label });
         if (ref.day.date) {
-            head.createSpan({ cls: "pb-day-date", text: ref.day.date.slice(5) });
+            main.createSpan({ cls: "pb-day-date", text: ref.day.date.slice(5) });
         }
-        const titleEl = head.createSpan({
+        const titleEl = main.createSpan({
             cls: "pb-day-title",
             text: ref.day.title ?? "未命名",
         });
@@ -656,53 +825,68 @@ export class PlanBoardView extends ItemView {
             event.stopPropagation();
             this.editDayTitle(ref, titleEl);
         });
-        const count = head.createSpan({ cls: "pb-day-count" });
-        const barWrap = head.createSpan({ cls: "pb-day-bar" });
-        const bar = barWrap.createSpan();
 
-        const actions = head.createSpan({ cls: "pb-day-actions" });
-        const rename = actions.createEl("button", {
-            cls: "pb-day-action",
-            text: "改",
-            attr: { type: "button", "aria-label": "重命名这一天" },
-        });
+        const actions = main.createSpan({ cls: "pb-day-actions" });
+        const rename = createActionButton(
+            actions,
+            "pencil",
+            "重命名这一天",
+            "pb-day-action pb-action-edit",
+        );
         rename.addEventListener("click", (event) => {
             event.stopPropagation();
             this.editDayTitle(ref, titleEl);
         });
-        const remove = actions.createEl("button", {
-            cls: "pb-day-action",
-            text: "删",
-            attr: { type: "button", "aria-label": "删除这一天" },
-        });
+        const remove = createActionButton(
+            actions,
+            "trash-2",
+            "删除这一天",
+            "pb-day-action pb-action-delete",
+        );
         let confirming = false;
         let confirmTimer: number | null = null;
         remove.addEventListener("click", (event) => {
             event.stopPropagation();
             if (!confirming) {
                 confirming = true;
-                remove.setText("确认");
                 remove.addClass("is-confirming");
+                remove.setAttribute("aria-label", "再点一次确认删除");
                 confirmTimer = window.setTimeout(() => {
                     confirming = false;
-                    remove.setText("删");
                     remove.removeClass("is-confirming");
+                    remove.setAttribute("aria-label", "删除这一天");
                 }, 2500);
                 return;
             }
             if (confirmTimer !== null) window.clearTimeout(confirmTimer);
             void this.deleteDay(ref);
         });
-        head.createSpan({ cls: "pb-caret" });
+        main.createSpan({ cls: "pb-caret" });
+
+        const meta = head.createDiv({ cls: "pb-day-head-meta" });
+        const count = meta.createSpan({ cls: "pb-day-count" });
+        const deferred = meta.createSpan({
+            cls: "pb-day-deferred is-hidden",
+        });
+        const barWrap = meta.createSpan({ cls: "pb-day-bar" });
+        const bar = barWrap.createSpan();
 
         const body = section.createDiv({ cls: "pb-day-body" });
 
         for (const kind of ["required", "optional"] as ItemKind[]) {
-            const items = ref.day.items.filter((item) => item.kind === kind);
+            const items = ref.day.items.filter(
+                (item) => !item.deferred && item.kind === kind,
+            );
             const group = body.createDiv({ cls: "pb-group" });
             group.dataset.kind = kind;
             const label = group.createDiv({ cls: "pb-group-label" });
-            label.createSpan({ text: kind === "required" ? "必做" : "学有余力" });
+            label.createSpan({ text: kind === "required" ? "必做" : "选做" });
+            label.setAttribute(
+                "title",
+                kind === "required"
+                    ? "今日必须结清；过期未清标红"
+                    : "必做结清后有余力再做；过期未清标黄",
+            );
             const groupCount = label.createSpan({ cls: "pb-group-count" });
             const itemsEl = group.createDiv({ cls: "pb-items" });
             for (const item of items) this.renderItem(itemsEl, ref, item.id);
@@ -710,9 +894,34 @@ export class PlanBoardView extends ItemView {
             this.ensureDayEls(key).groups.set(kind, { count: groupCount });
         }
 
+        const deferredItems = ref.day.items.filter(
+            (item) => item.deferred === true,
+        );
+        if (deferredItems.length > 0) {
+            const group = body.createDiv({
+                cls: "pb-group pb-group-deferred",
+            });
+            group.dataset.kind = "deferred";
+            const label = group.createDiv({ cls: "pb-group-label" });
+            label.createSpan({ text: "暂缓" });
+            label.setAttribute(
+                "title",
+                "今天先不做；不计入今日任务，但仍保留在总进度里",
+            );
+            const groupCount = label.createSpan({ cls: "pb-group-count" });
+            const itemsEl = group.createDiv({ cls: "pb-items" });
+            for (const item of deferredItems) {
+                this.renderItem(itemsEl, ref, item.id);
+            }
+            this.ensureDayEls(key).groups.set("deferred", {
+                count: groupCount,
+            });
+        }
+
         const els = this.ensureDayEls(key);
         els.section = section;
         els.count = count;
+        els.deferred = deferred;
         els.bar = bar;
     }
 
@@ -722,8 +931,9 @@ export class PlanBoardView extends ItemView {
             els = {
                 section: document.createElement("section"),
                 count: document.createElement("span"),
+                deferred: document.createElement("span"),
                 bar: document.createElement("span"),
-                groups: new Map<ItemKind, GroupElements>(),
+                groups: new Map<GroupKey, GroupElements>(),
             };
             this.dayEls.set(key, els);
         }
@@ -734,51 +944,85 @@ export class PlanBoardView extends ItemView {
         const item = ref.day.items.find((entry) => entry.id === itemId);
         if (!item) return;
         const key = itemKey(ref.path, item.id);
+        const deferred = item.deferred === true;
 
-        const row = listEl.createDiv({
-            cls: "pb-item",
-            attr: { role: "checkbox", tabindex: "0" },
-        });
+        const row = listEl.createDiv({ cls: "pb-item" });
         row.dataset.item = item.id;
         row.dataset.path = ref.path;
-        row.setAttribute("aria-checked", item.done ? "true" : "false");
-        if (item.done) row.addClass("is-done");
+        if (deferred) {
+            row.addClass("is-deferred");
+            row.setAttribute("role", "group");
+            row.setAttribute("aria-label", `已暂缓：${item.text}`);
+        } else {
+            row.setAttribute("role", "checkbox");
+            row.setAttribute("tabindex", "0");
+            row.setAttribute("aria-checked", item.done ? "true" : "false");
+            if (item.done) row.addClass("is-done");
+        }
 
         const box = row.createSpan({ cls: "pb-box" });
         box.appendChild(createTick());
+        if (deferred) box.setAttribute("title", "已暂缓");
         row.createSpan({ cls: "pb-item-text", text: item.text });
 
         const actions = row.createSpan({ cls: "pb-item-actions" });
-        const edit = actions.createEl("button", {
-            cls: "pb-item-action",
-            text: "改",
-            attr: { type: "button", "aria-label": "编辑任务" },
-        });
+        const edit = createActionButton(
+            actions,
+            "pencil",
+            "编辑任务",
+            "pb-item-action pb-action-edit",
+        );
         edit.addEventListener("click", (event) => {
             event.stopPropagation();
             this.editItemText(ref, item.id, row);
         });
-        const remove = actions.createEl("button", {
-            cls: "pb-item-action",
-            text: "删",
-            attr: { type: "button", "aria-label": "删除任务" },
-        });
+        if (deferred) {
+            const restore = createActionButton(
+                actions,
+                "rotate-ccw",
+                `恢复到${item.kind === "required" ? "必做" : "选做"}`,
+                "pb-item-action pb-action-restore",
+            );
+            restore.addEventListener("click", (event) => {
+                event.stopPropagation();
+                void this.restoreItem(ref, item.id);
+            });
+        } else if (!item.done) {
+            const defer = createActionButton(
+                actions,
+                "pause",
+                "暂缓（不计入今日）",
+                "pb-item-action pb-action-defer",
+            );
+            defer.addEventListener("click", (event) => {
+                event.stopPropagation();
+                void this.deferItem(ref, item.id);
+            });
+        }
+        const remove = createActionButton(
+            actions,
+            "trash-2",
+            "删除任务",
+            "pb-item-action pb-action-delete",
+        );
         remove.addEventListener("click", (event) => {
             event.stopPropagation();
             void this.deleteItem(ref, item.id);
         });
 
-        row.addEventListener("click", (event) => {
-            const target = event.target as HTMLElement | null;
-            if (target?.closest(".pb-item-actions")) return;
-            this.toggleItem(ref, item.id);
-        });
-        row.addEventListener("keydown", (event) => {
-            if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
+        if (!deferred) {
+            row.addEventListener("click", (event) => {
+                const target = event.target as HTMLElement | null;
+                if (target?.closest(".pb-item-actions")) return;
                 this.toggleItem(ref, item.id);
-            }
-        });
+            });
+            row.addEventListener("keydown", (event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    this.toggleItem(ref, item.id);
+                }
+            });
+        }
 
         this.itemEls.set(key, row);
     }
@@ -792,7 +1036,7 @@ export class PlanBoardView extends ItemView {
                 placeholder:
                     kind === "required"
                         ? "写一条必做任务，回车"
-                        : "写一条学有余力任务，回车",
+                        : "写一条选做任务，回车",
             },
         });
         const button = wrap.createEl("button", {
@@ -820,7 +1064,7 @@ export class PlanBoardView extends ItemView {
 
     private toggleItem(ref: DayRef, itemId: string): void {
         const item = ref.day.items.find((entry) => entry.id === itemId);
-        if (!item) return;
+        if (!item || item.deferred) return;
         item.done = !item.done;
         if (item.done) item.doneAt = new Date().toISOString();
         else delete item.doneAt;
@@ -831,6 +1075,24 @@ export class PlanBoardView extends ItemView {
         }
         this.updateProgress();
         void this.save(ref.path, ref.plan);
+    }
+
+    private async deferItem(ref: DayRef, itemId: string): Promise<void> {
+        const item = ref.day.items.find((entry) => entry.id === itemId);
+        if (!item || item.deferred || item.done) return;
+        item.deferred = true;
+        item.deferredAt = new Date().toISOString();
+        await this.save(ref.path, ref.plan);
+        this.render();
+    }
+
+    private async restoreItem(ref: DayRef, itemId: string): Promise<void> {
+        const item = ref.day.items.find((entry) => entry.id === itemId);
+        if (!item || !item.deferred) return;
+        delete item.deferred;
+        delete item.deferredAt;
+        await this.save(ref.path, ref.plan);
+        this.render();
     }
 
     private async addItem(ref: DayRef, text: string, kind: ItemKind): Promise<void> {
@@ -946,7 +1208,20 @@ export class PlanBoardView extends ItemView {
     private save(path: string, plan: Plan): Promise<void> {
         this.plugin.markWrite();
         this.saveChain = this.saveChain
-            .then(() => this.plugin.storeFor(path).save(plan))
+            .then(async () => {
+                try {
+                    await this.plugin.storeFor(path).save(plan);
+                } catch (error) {
+                    if (error instanceof ExternalModificationError) {
+                        new Notice(
+                            "计划文件已被外部修改，已重新载入；刚才的操作未保存，请重试",
+                        );
+                        await this.reload(true);
+                        return;
+                    }
+                    throw error;
+                }
+            })
             .catch((error) => {
                 new Notice(`保存计划失败：${String(error)}`);
             });
@@ -975,12 +1250,20 @@ export class PlanBoardView extends ItemView {
 
         let done = 0;
         let total = 0;
+        let deferredTotal = 0;
         for (const entry of this.visiblePlans) {
             const progress = planProgress(entry.plan);
             done += progress.done;
             total += progress.total;
+            deferredTotal += progress.deferred;
         }
         applyRing(this.overallRing, this.overallPctEl, this.overallMetaEl, done, total);
+
+        this.deferredCountEl?.setText(String(deferredTotal));
+        this.deferredWrap?.setAttribute(
+            "title",
+            `当前暂缓 ${deferredTotal} 项`,
+        );
 
         const today = todayISO();
         let todayDone = 0;
@@ -988,8 +1271,9 @@ export class PlanBoardView extends ItemView {
         for (const entry of this.visiblePlans) {
             for (const day of entry.plan.days) {
                 if (day.date !== today) continue;
-                todayTotal += day.items.length;
-                todayDone += day.items.filter((item) => item.done).length;
+                const progress = dayProgress(day);
+                todayTotal += progress.total;
+                todayDone += progress.done;
             }
         }
         applyRing(this.todayRing, this.todayPctEl, this.todayMetaEl, todayDone, todayTotal);
@@ -1009,13 +1293,26 @@ export class PlanBoardView extends ItemView {
                 const els = this.dayEls.get(dayKey(entry.path, day.id));
                 if (!els) continue;
                 const progress = dayProgress(day);
-                els.count.setText(`${progress.done}/${progress.total}`);
+                els.count.setText(
+                    `必 ${progress.requiredDone}/${progress.requiredTotal} · 选 ${progress.optionalDone}/${progress.optionalTotal}`,
+                );
+                els.deferred.setText(`缓 ${progress.deferred}`);
+                els.deferred.toggleClass("is-hidden", progress.deferred === 0);
                 els.bar.style.width = `${percent(progress.done, progress.total)}%`;
                 const complete =
                     progress.total > 0 && progress.done === progress.total;
                 els.section.toggleClass("is-done", complete);
-                for (const [kind, group] of els.groups) {
-                    const items = day.items.filter((item) => item.kind === kind);
+                for (const [key, group] of els.groups) {
+                    if (key === "deferred") {
+                        const count = day.items.filter(
+                            (item) => item.deferred === true,
+                        ).length;
+                        group.count.setText(`${count} 项`);
+                        continue;
+                    }
+                    const items = day.items.filter(
+                        (item) => !item.deferred && item.kind === key,
+                    );
                     const groupDone = items.filter((item) => item.done).length;
                     group.count.setText(`${groupDone}/${items.length}`);
                 }
@@ -1024,26 +1321,42 @@ export class PlanBoardView extends ItemView {
 
         for (const [date, cell] of this.calCells) {
             const refs = this.dayByDate.get(date) ?? [];
-            let dateDone = 0;
-            let dateTotal = 0;
-            for (const ref of refs) {
-                dateDone += ref.day.items.filter((item) => item.done).length;
-                dateTotal += ref.day.items.length;
-            }
-            const radius = 13;
-            const circumference = 2 * Math.PI * radius;
-            const ratio = dateTotal > 0 ? dateDone / dateTotal : 0;
-            cell.ring.style.strokeDashoffset = String(
-                circumference * (1 - ratio),
-            );
-            const complete = dateTotal > 0 && dateDone === dateTotal;
-            const overdue =
-                dateTotal > 0 && dateDone < dateTotal && date < todayISO();
+            const tally = tallyRefs(refs);
+            const outcome = calendarOutcome(tally, date, today);
+            const parked = outcome === "parked";
+            const complete = outcome === "complete";
+            const overdue = outcome === "overdue";
+            const partial = outcome === "partial";
             const showRing =
-                dateDone > 0 || complete || overdue || date === todayISO();
+                parked ||
+                (tally.activeTotal > 0 &&
+                    (tally.activeDone > 0 ||
+                        complete ||
+                        overdue ||
+                        partial ||
+                        date === today));
             cell.el.toggleClass("is-complete", complete);
             cell.el.toggleClass("is-overdue", overdue);
+            cell.el.toggleClass("is-partial", partial);
+            cell.el.toggleClass("is-parked", parked);
+            cell.el.toggleClass("has-deferred", tally.deferred > 0);
             cell.el.toggleClass("is-plain", !showRing);
+            if (parked) {
+                cell.ring.style.strokeDasharray = "3 4";
+                cell.ring.style.strokeDashoffset = "0";
+            } else {
+                const cellRadius = 13;
+                const cellCircumference = 2 * Math.PI * cellRadius;
+                const ratio =
+                    tally.activeTotal > 0
+                        ? tally.activeDone / tally.activeTotal
+                        : 0;
+                cell.ring.style.strokeDasharray = String(cellCircumference);
+                cell.ring.style.strokeDashoffset = String(
+                    cellCircumference * (1 - ratio),
+                );
+            }
+            cell.el.setAttribute("title", this.calendarTitle(refs, outcome));
         }
     }
 

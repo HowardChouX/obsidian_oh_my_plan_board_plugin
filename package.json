@@ -1,6 +1,6 @@
 {
   "name": "obsidian-oh-my-plan-board-plugin",
-  "version": "0.1.0",
+  "version": "0.2.2",
   "description": "Day-by-day checklist board for Obsidian, editable from the sidebar or from a CLI.",
   "type": "module",
   "scripts": {

@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>日历暂缓标记方案</title>
+<style>
+  :root {
+    --bg: #f5f5f6;
+    --paper: #ffffff;
+    --ink: #2e3136;
+    --muted: #6f747c;
+    --faint: #9aa0a8;
+    --line: #e6e7ea;
+    --accent: #4c7dff;
+    --accent-soft: rgba(76, 125, 255, 0.10);
+    --ok: #2f9e6a;
+    --warn: #c9971c;
+    --bad: #d9534f;
+    --pause: #8b9099;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 26px 28px 30px;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  h1 { margin: 0 0 4px; font-size: 18px; font-weight: 650; letter-spacing: .01em; }
+  .sub { margin: 0 0 18px; font-size: 12px; color: var(--muted); line-height: 1.6; }
+  .legend {
+    display: flex; flex-wrap: wrap; gap: 14px 20px;
+    padding: 10px 14px; margin-bottom: 18px;
+    background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius);
+    font-size: 11.5px; color: var(--muted);
+  }
+  .legend b { color: var(--ink); font-weight: 600; }
+  .swatch { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; }
+  .swatch.ok { background: var(--ok); }
+  .swatch.warn { background: var(--warn); }
+  .swatch.bad { background: var(--bad); }
+  .swatch.accent { background: var(--accent); }
+  .swatch.pause { background: var(--pause); }
+
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .card { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 15px 16px 14px; }
+  .card-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 2px; }
+  .card h2 { margin: 0; font-size: 13px; font-weight: 650; }
+  .tag { font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+  .card p { margin: 0 0 12px; font-size: 11px; color: var(--muted); line-height: 1.5; }
+
+  .week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; }
+  .weekday { text-align: center; font-size: 10px; color: var(--faint); margin-bottom: 6px; }
+  .cell {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .cell .num {
+    position: relative; z-index: 2;
+    font-size: 11.5px; font-variant-numeric: tabular-nums;
+    color: var(--ink); line-height: 1;
+  }
+  .cell .ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+  .ring .track { fill: none; stroke: #e9eaed; stroke-width: 3; }
+  .ring .value { fill: none; stroke-width: 3; stroke-linecap: round; }
+  .ring .green { stroke: var(--ok); }
+  .ring .yellow { stroke: var(--warn); }
+  .ring .red { stroke: var(--bad); }
+  .ring .blue { stroke: var(--accent); }
+  .ring .parked-ring { stroke: var(--pause); opacity: .65; stroke-dasharray: 3 4; }
+
+  .cell.today { background: color-mix(in srgb, var(--accent) 8%, transparent); border-color: rgba(76,125,255,.35); }
+  .cell.today .num { color: var(--accent); font-weight: 700; }
+  .cell.complete .num { font-weight: 650; }
+  .cell.parked { background: rgba(0,0,0,.018); }
+
+  .mark { position: absolute; z-index: 3; }
+  .mark.check {
+    top: 7px; right: 7px; width: 4px; height: 7px;
+    border-right: 1.5px solid var(--ok); border-bottom: 1.5px solid var(--ok);
+    transform: rotate(45deg);
+  }
+  .mark.dash { top: 7px; right: 6px; width: 6px; height: 6px; background: var(--warn); border-radius: 50%; }
+  .mark.dot { top: 7px; right: 6px; width: 5px; height: 5px; border: 1.5px solid var(--bad); border-radius: 50%; opacity: .85; }
+  .dot-empty { position: absolute; bottom: 4px; left: 50%; width: 3px; height: 3px; margin-left: -1.5px; border-radius: 50%; background: var(--faint); }
+
+  /* A: 右下角暂停双竖线 */
+  .scheme-a .deferred::before,
+  .scheme-a .deferred::after {
+    content: ""; position: absolute; right: 5px; bottom: 5px; z-index: 3;
+    width: 1.6px; height: 6px; background: var(--pause); border-radius: 1px;
+  }
+  .scheme-a .deferred::after { right: 8.2px; }
+
+  /* B: 右下角「缓 n」徽标 */
+  .scheme-b .deferred::after {
+    content: "缓" attr(data-deferred);
+    position: absolute; right: 3px; bottom: 3px; z-index: 4;
+    padding: 1px 2.5px; font-size: 7px; line-height: 1.15; letter-spacing: 0;
+    color: #fff; background: var(--pause); border-radius: 3px;
+  }
+
+  /* C: 外圈虚线环 */
+  .cache-arc { fill: none; stroke: var(--pause); stroke-width: 1; stroke-dasharray: 2 3; opacity: .72; }
+
+  /* D: 整格虚线边框 */
+  .scheme-d .deferred { border: 1px dashed var(--pause); background: rgba(0,0,0,.012); }
+
+  /* 暂缓进度 */
+  .cache {
+    margin-top: 16px; padding: 14px 18px;
+    display: flex; align-items: center; gap: 22px;
+    background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius);
+  }
+  .cache-title { font-size: 13px; font-weight: 650; margin-bottom: 3px; }
+  .cache-note { font-size: 11px; color: var(--muted); line-height: 1.55; }
+  .rings { display: flex; gap: 22px; margin-left: auto; }
+  .ringbox { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+  .ringbox .wrap { position: relative; width: 62px; height: 62px; }
+  .ringbox svg { width: 62px; height: 62px; transform: rotate(-90deg); }
+  .ringbox .track { fill: none; stroke: var(--line); stroke-width: 4; }
+  .ringbox .val { fill: none; stroke: var(--accent); stroke-width: 4; stroke-linecap: round; }
+  .ringbox .val.ok { stroke: var(--ok); }
+  .ringbox .val.pause { stroke: var(--pause); }
+  .ringbox .center { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; }
+  .ringbox .caption { font-size: 10px; color: var(--muted); }
+  .ringbox .meta { font-size: 9.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+  <h1>日历上怎么标「暂缓」</h1>
+  <div class="sub">状态色只用于过期日期；今天除全部完成外一律蓝色。暂缓项不参与当天红黄绿判定，只额外加一个标记；但保留在总进度分母里，另开暂缓进度。</div>
+
+  <div class="legend">
+    <span><b>过期状态</b></span>
+    <span><i class="swatch ok"></i>全部完成</span>
+    <span><i class="swatch warn"></i>必做已清、选做未清</span>
+    <span><i class="swatch bad"></i>必做未清</span>
+    <span><i class="swatch accent"></i>今天进行中</span>
+    <span><i class="swatch pause"></i>全部暂缓</span>
+    <span style="color:var(--faint)">同一格可同时有状态标记和暂缓标记</span>
+  </div>
+
+  <div class="grid">
+
+    <!-- A -->
+    <section class="card scheme-a">
+      <div class="card-head"><h2>方案 A · 右下角</h2><span class="tag">已选</span></div>
+      <p>右下角双竖线表示有暂缓，不抢右上角状态标记。数量放在 tooltip / 当天标题里。</p>
+      <div class="week">
+        <div class="weekday">一</div><div class="weekday">二</div><div class="weekday">三</div><div class="weekday">四</div><div class="weekday">五</div><div class="weekday">六</div><div class="weekday">日</div>
+
+        <div class="cell complete deferred" data-deferred="1">
+          <svg class="ring" viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="14"/><circle class="value green" cx="18" cy="18" r="14" style="stroke-dasharray:87.96;stroke-dashoffset:0"/></svg>
+          <span class="num">21</span><span class="mark check"></span>
+        </div>
+
+        <div class="cell partial deferred" data-deferred="1">
+          <svg class="ring" viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="14"/><circle class="value yellow" cx="18" cy="18" r="14" style="stroke-dasharray:87.96;stroke-dashoffset:35.2"/></svg>
+          <span class="num">22</span><span class="mark dash"></span>
+        </div>
+
+        <div class="cell overdue deferred" data-deferred="2">
+          <svg class="ring" viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="14"/><circle class="value red" cx="18" cy="18" r="14" style="stroke-dasharray:87.96;stroke-dashoffset:52.8"/></svg>
+          <span class="num">23</span><span class="mark dot"></span>
+        </div>
+
+        <div class="cell today deferred" data-deferred="1">
+          <svg class="ring" viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="14"/><circle class="value blue" cx="18" cy="18" r="14" style="stroke-dasharray:87.96;stroke-dashoffset:44"/></svg>
+          <span class="num">24</span>
+        </div>
+
+        <div class="cell future deferred" data-deferred="1">
+          <svg class="ring" viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="14"/><circle class="value blue" cx="18" cy="18" r="14" style="stroke-dasharray:87.96;stroke-dashoffset:70.4"/></svg>
+          <span class="num">25</span>
+        </div>
+
+        <div class="cell parked deferred" data-deferred="2">
+          <svg class="ring" viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="14"/><circle class="value parked-ring" cx="18" cy="18" r="14" style="stroke-dasharray:3 4;stroke-dashoffset:0"/></svg>
+          <span class="num">26</span>
+        </div>
+
+        <div class="cell empty">
+          <span class="num">27</span><span class="dot-empty"></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- B -->
+    <section class="card scheme-b">
+      <div class="card-head"><h2>方案 B</h2><span class="tag">信息最全</span></div>
+      <p>右下角灰色「缓 n」徽标，直接显示暂缓数量。格子小的时候可能略挤。</p>
+      <div class="week">
+        <div class="weekday">一</div><div class="weekday">二</div><div class="weekday">三</div><div class="weekday">四</div><div class="weekday">五</div><div class="weekday">六</div><div class="weekday">日</div>
+
+        <div class="cell complete deferred" data-deferred="1">
+          <svg class="ring" viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="14"/><circle class="value green" cx="18" cy="18" r="14" style="stroke-dasharray:87.96;stroke-dashoffset:0"/></svg>
+          <span class="num">21</span><span class="mark check"></span>
+        </div>
+
+        <div class="cell partial deferred" data-deferred="1">
+          <svg class="ring" viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="14"/><circle class="value yellow" cx="18" cy="18" r="14" style="stroke-dasharray:87.96;stroke-dashoffset:35.2"/></svg>
+          <span class="num">22</span><span class="mark dash"></span>
+        </div>
+
+        <div class="cell overdue deferred" data-deferred="2">
+          <svg class="ring" viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="14"/><circle class="value red" cx="18" cy="18" r="14" style="stroke-dasharray:87.96;stroke-dashoffset:52.8"/></svg>
+          <span class="num">23</span><span class="mark dot"></span>
+        </div>
+
+        <div class="cell today deferred" data-deferred="1">
+          <svg class="ring" viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="14"/><circle class="value blue" cx="18" cy="18" r="14" style="stroke-dasharray:87.96;stroke-dashoffset:44"/></svg>
+          <span class="num">24</span>
+        </div>
+
+        <div class="cell future deferred" data-deferred="1">
+          <svg class="ring" viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="14"/><circle class="value blue" cx="18" cy="18" r="14" style="stroke-dasharray:87.96;stroke-dashoffset:70.4"/></svg>
+          <span class="num">25</span>
+        </div>
+
+        <div class="cell parked deferred" data-deferred="2">
+          <svg class="ring" viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="14"/><circle class="value parked-ring" cx="18" cy="18" r="14" style="stroke-dasharray:3 4;stroke-dashoffset:0"/></svg>
+          <span class="num">26</span>
+        </div>
+
+        <div class="cell empty">
+          <span class="num">27</span><span class="dot-empty"></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- C -->
+    <section class="card scheme-c">
+      <div class="card-head"><h2>方案 C</h2><span class="tag">最克制</span></div>
+      <p>外圈一道灰色虚线环表示有暂缓；全部暂缓时同时用虚线主环。不占角标位置。</p>
+      <div class="week">
+        <div class="weekday">一</div><div class="weekday">二</div><div class="weekday">三</div><div class="weekday">四</div><div class="weekday">五</div><div class="weekday">六</div><div class="weekday">日</div>
+
+        <div class="cell complete deferred" data-deferred="1">
+          <svg class="ring" viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="14"/><circle class="value green" cx="18" cy="18" r="14" style="stroke-dasharray:87.96;stroke-dashoffset:0"/><circle class="cache-arc" cx="18" cy="18" r="16.3"/></svg>
+          <span class="num">21</span><span class="mark check"></span>
+        </div>
+
+        <div class="cell partial deferred" data-deferred="1">
+          <svg class="ring" viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="14"/><circle class="value yellow" cx="18" cy="18" r="14" style="stroke-dasharray:87.96;stroke-dashoffset:35.2"/><circle class="cache-arc" cx="18" cy="18" r="16.3"/></svg>
+          <span class="num">22</span><span class="mark dash"></span>
+        </div>
+
+        <div class="cell overdue deferred" data-deferred="2">
+          <svg class="ring" viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="14"/><circle class="value red" cx="18" cy="18" r="14" style="stroke-dasharray:87.96;stroke-dashoffset:52.8"/><circle class="cache-arc" cx="18" cy="18" r="16.3"/></svg>
+          <span class="num">23</span><span class="mark dot"></span>
+        </div>
+
+        <div class="cell today deferred" data-deferred="1">
+          <svg class="ring" viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="14"/><circle class="value blue" cx="18" cy="18" r="14" style="stroke-dasharray:87.96;stroke-dashoffset:44"/><circle class="cache-arc" cx="18" cy="18" r="16.3"/></svg>
+          <span class="num">24</span>
+        </div>
+
+        <div class="cell future deferred" data-deferred="1">
+          <svg class="ring" viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="14"/><circle class="value blue" cx="18" cy="18" r="14" style="stroke-dasharray:87.96;stroke-dashoffset:70.4"/><circle class="cache-arc" cx="18" cy="18" r="16.3"/></svg>
+          <span class="num">25</span>
+        </div>
+
+        <div class="cell parked deferred" data-deferred="2">
+          <svg class="ring" viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="14"/><circle class="value parked-ring" cx="18" cy="18" r="14" style="stroke-dasharray:3 4;stroke-dashoffset:0"/><circle class="cache-arc" cx="18" cy="18" r="16.3"/></svg>
+          <span class="num">26</span>
+        </div>
+
+        <div class="cell empty">
+          <span class="num">27</span><span class="dot-empty"></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- D -->
+    <section class="card scheme-d">
+      <div class="card-head"><h2>方案 D</h2><span class="tag">整格最明显</span></div>
+      <p>有暂缓的格子加灰色虚线边框，整格一眼可见。可能和「今天/选中」的边框有点抢。</p>
+      <div class="week">
+        <div class="weekday">一</div><div class="weekday">二</div><div class="weekday">三</div><div class="weekday">四</div><div class="weekday">五</div><div class="weekday">六</div><div class="weekday">日</div>
+
+        <div class="cell complete deferred" data-deferred="1">
+          <svg class="ring" viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="14"/><circle class="value green" cx="18" cy="18" r="14" style="stroke-dasharray:87.96;stroke-dashoffset:0"/></svg>
+          <span class="num">21</span><span class="mark check"></span>
+        </div>
+
+        <div class="cell partial deferred" data-deferred="1">
+          <svg class="ring" viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="14"/><circle class="value yellow" cx="18" cy="18" r="14" style="stroke-dasharray:87.96;stroke-dashoffset:35.2"/></svg>
+          <span class="num">22</span><span class="mark dash"></span>
+        </div>
+
+        <div class="cell overdue deferred" data-deferred="2">
+          <svg class="ring" viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="14"/><circle class="value red" cx="18" cy="18" r="14" style="stroke-dasharray:87.96;stroke-dashoffset:52.8"/></svg>
+          <span class="num">23</span><span class="mark dot"></span>
+        </div>
+
+        <div class="cell today deferred" data-deferred="1">
+          <svg class="ring" viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="14"/><circle class="value blue" cx="18" cy="18" r="14" style="stroke-dasharray:87.96;stroke-dashoffset:44"/></svg>
+          <span class="num">24</span>
+        </div>
+
+        <div class="cell future deferred" data-deferred="1">
+          <svg class="ring" viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="14"/><circle class="value blue" cx="18" cy="18" r="14" style="stroke-dasharray:87.96;stroke-dashoffset:70.4"/></svg>
+          <span class="num">25</span>
+        </div>
+
+        <div class="cell parked deferred" data-deferred="2">
+          <svg class="ring" viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="14"/><circle class="value parked-ring" cx="18" cy="18" r="14" style="stroke-dasharray:3 4;stroke-dashoffset:0"/></svg>
+          <span class="num">26</span>
+        </div>
+
+        <div class="cell empty">
+          <span class="num">27</span><span class="dot-empty"></span>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <section class="cache">
+    <div>
+      <div class="cache-title">暂缓进度</div>
+      <div class="cache-note">总进度分母保留暂缓项；暂缓单独开一个进度，显示当前暂缓数量与占比，不参与今日分母。</div>
+    </div>
+    <div class="rings">
+      <div class="ringbox">
+        <div class="wrap">
+          <svg viewBox="0 0 62 62"><circle class="track" cx="31" cy="31" r="25"/><circle class="val" cx="31" cy="31" r="25" style="stroke-dasharray:157.08;stroke-dashoffset:47.1"/></svg>
+          <div class="center">70%</div>
+        </div>
+        <div class="caption">总进度</div><div class="meta">73/105</div>
+      </div>
+      <div class="ringbox">
+        <div class="wrap">
+          <svg viewBox="0 0 62 62"><circle class="track" cx="31" cy="31" r="25"/><circle class="val" cx="31" cy="31" r="25" style="stroke-dasharray:157.08;stroke-dashoffset:94.2"/></svg>
+          <div class="center">40%</div>
+        </div>
+        <div class="caption">今日</div><div class="meta">2/5</div>
+      </div>
+      <div class="ringbox">
+        <div class="wrap">
+          <svg viewBox="0 0 62 62"><circle class="track" cx="31" cy="31" r="25"/><circle class="val pause" cx="31" cy="31" r="25" style="stroke-dasharray:157.08;stroke-dashoffset:152.6"/></svg>
+          <div class="center">3</div>
+        </div>
+        <div class="caption">暂缓</div><div class="meta">3/105</div>
+      </div>
+    </div>
+  </section>
+</body>
+</html>
